@@ -26,13 +26,14 @@ on:
         default: false
 
 env:
-  CACHE_TAG: 2026101101
+  CACHE_TAG: 2026111501
   LATEST_IMAGE_TAG: latest
 
 jobs:
   build_images:
     name: Build Slackware Base Docker Images
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: x86_64
@@ -68,7 +69,7 @@ jobs:
 
       - name: Override Mirror SSL Certificate Checking
         id: slackware_mirror_check_certificate
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.slackware_mirror_ssl_check == false
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.slackware_mirror_ssl_check == false }}
         run:
           echo "no_check_certificate=--no-check-certificate" >> $GITHUB_OUTPUT
 
@@ -130,27 +131,39 @@ jobs:
             slackware-packages-${{ env.CACHE_TAG }}-${{ matrix.arch }}-${{ matrix.release }}-
 
       - name: Download Slackware Packages
-        if: steps.cache.outputs.cache-hit != 'true' &&  ( steps.mirror_packages_hash.outputs.new == 'true' || github.event.inputs.build_if_no_new_packages )
+        if: ${{ steps.cache.outputs.cache-hit != 'true' &&  ( steps.mirror_packages_hash.outputs.new == 'true' || github.event.inputs.build_if_no_new_packages ) }}
         run: |
           echo "Downloading Slackware Packages"
-          # mkdir -p /tmp/source
+
           while IFS= read -r package; do
             echo "Processing package: $package"
+
             PKG_PATH=$(grep -Po "/patches/packages/`basename ${package}`-[0-9].*\.txz$" /tmp/CHECKSUMS.md5 \
              || grep -Po "/${{ matrix.packages_directory }}/${package}-[0-9].*\.txz$" /tmp/CHECKSUMS.md5)
-            if [ ! -d ${PKG_PATH} ]; then
-              mkdir -p -v /tmp/source/`dirname ${PKG_PATH}`
+            PKG_DIR=$(dirname ${PKG_PATH})
+
+            if [ -d /tmp/source/${PKG_DIR} ]; then
+              # Remove all other package versions from cache:
+              find /tmp/source/${PKG_DIR} \
+              -name `basename ${package}-[0-9]*.txz` \
+              -not -name `basename ${PKG_PATH}` \
+              -type f \
+              -delete
+            else
+              mkdir -p -v /tmp/source/${PKG_DIR}
             fi
+
             wget --verbose \
              ${{ steps.slackware_mirror_check_certificate.outputs.no_check_certificate }} \
              -N --no-if-modified-since \
-             -P /tmp/source/`dirname ${PKG_PATH}` \
+             -P /tmp/source/${PKG_DIR} \
              ${{ steps.slackware_mirror.outputs.url }}/${PKG_PATH}
+
           done < slackware/pkgs-${{ matrix.release }}.list
 
       - name: Prepare Source Directory
         id: source_directory
-        if: steps.mirror_packages_hash.outputs.new == 'true' || github.event.inputs.build_if_no_new_packages
+        if: ${{ steps.mirror_packages_hash.outputs.new == 'true' || github.event.inputs.build_if_no_new_packages }}
         run: |
           rm -r -f $GITHUB_WORKSPACE/slackware/source
           cp -a /tmp/source $GITHUB_WORKSPACE/slackware/source
@@ -163,7 +176,7 @@ jobs:
       - name: Create Root Filesystem Archive
         id: create_archive
         uses: ./.github/actions/slackware_root_fs_archive
-        if: steps.source_directory.outcome == 'success'
+        if: ${{ steps.source_directory.outcome == 'success' }}
         with:
           entrypoint: slackware/build
           args:
@@ -174,12 +187,12 @@ jobs:
 
       - name: Setup Docker Buildx
         id: setup_buildx
-        if: steps.create_archive.outcome == 'success'
+        if: ${{ steps.create_archive.outcome == 'success' }}
         uses: docker/setup-buildx-action@v4
 
       - name: Set Image Details
         id: image_details
-        if: steps.setup_buildx.outcome == 'success'
+        if: ${{ steps.setup_buildx.outcome == 'success' }}
         run: |
           echo version=$(date +%Y%m%d) >> $GITHUB_OUTPUT
           echo created=$(date -u +"%Y-%m-%dT%H:%M:%SZ") >> $GITHUB_OUTPUT
@@ -187,7 +200,7 @@ jobs:
       - name: Generate Image Metadata
         id: meta
         uses: docker/metadata-action@v6
-        if: steps.image_details.outcome == 'success'
+        if: ${{ steps.image_details.outcome == 'success' }}
         with:
           images: ${{ matrix.image_name }}
           tags: |
@@ -208,7 +221,7 @@ jobs:
       - name: Build Docker Image
         id: build
         uses: docker/build-push-action@v7
-        if: steps.create_archive.outcome == 'success' && steps.meta.outcome == 'success'
+        if: ${{ steps.create_archive.outcome == 'success' && steps.meta.outcome == 'success' }}
         with:
           context: slackware
           push: false
@@ -218,7 +231,7 @@ jobs:
       
       - name: Run Image Tests
         id: tests
-        if: steps.build.outcome == 'success'
+        if: ${{ steps.build.outcome == 'success' }}
         run: |
           # Generate a unique tag for the newly built image
           BASE_IMAGE_UUID=`cat /proc/sys/kernel/random/uuid`
@@ -242,17 +255,18 @@ jobs:
             slackware_test:${TEST_IMAGE_UUID}
 
       - name: Clean-up Test Images
-        if: steps.tests.conclusion != 'skipped'
+        if: ${{ steps.tests.conclusion != 'skipped' }}
         run: docker image rm -f
           slackware_test:${{ steps.tests.outputs.base_image_uuid }}
           slackware_test:${{ steps.tests.outputs.test_image_uuid }}
 
       - name: Build and Push Docker Image
+        if: ${{ steps.tests.outcome == 'success' && github.event.inputs.push_to_registry == true }}
         uses: docker/build-push-action@v7
-        if: steps.tests.outcome == 'success' && github.event.inputs.push_to_registry
         with:
           context: slackware
           push: true
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+

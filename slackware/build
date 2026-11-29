@@ -28,6 +28,10 @@ echo ---------------------------------------------------------------------------
 rm -r -f ${TARGET}
 mkdir -p ${TARGET}
 
+echo '-------------------'
+ls -lR ${SOURCE}
+echo '-------------------'
+
 # Install the latest version from /patches, when no patches exist fall back to the original
 while IFS= read -r pkg; do
         if [ -f ${SOURCE}/patches/packages/$(basename ${pkg})-[0-9]*.txz ]; then
