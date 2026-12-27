@@ -261,7 +261,7 @@ jobs:
           slackware_test:${{ steps.tests.outputs.test_image_uuid }}
 
       - name: Build and Push Docker Image
-        if: ${{ steps.tests.outcome == 'success' && github.event.inputs.push_to_registry == true }}
+        if: ${{ steps.tests.outcome == 'success' && ( github.event.inputs.push_to_registry == true || github.event.inputs.push_to_registry == 'true' ) }}
         uses: docker/build-push-action@v7
         with:
           context: slackware
@@ -269,4 +269,3 @@ jobs:
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-
